@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f6b5c">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://qzkyulqeyczoettpoxvz.supabase.co; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Maarif · مَعارِف</title>
+<style>
+:root{--bg:#f5f4f0;--card:#fff;--ink:#1c2321;--muted:#6b7471;--line:#e2e0da;--brand:#0f6b5c;--on:#fff;--bad:#b3362c}
+@media(prefers-color-scheme:dark){:root{--bg:#121615;--card:#1b2120;--ink:#e8ecea;--muted:#9aa5a1;--line:#2d3533;--brand:#3fb59e;--on:#08201b;--bad:#ff8a7d}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Segoe UI",Tahoma,sans-serif}
+main{max-width:720px;margin:auto;padding:16px 16px 96px}
+h1{font-size:1.4rem;margin:8px 0 16px;overflow-wrap:anywhere}h2{font-size:1.05rem;margin:24px 0 8px}
+input,textarea,select,button{font:inherit;color:inherit}
+input,textarea,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+label{display:block;margin:10px 0;color:var(--muted);font-size:.9rem}label>*{display:block;margin-top:4px;color:var(--ink);font-size:1rem}
+button{padding:9px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);cursor:pointer}
+button.primary{background:var(--brand);border-color:var(--brand);color:var(--on)}button.danger{color:var(--bad)}button:disabled{opacity:.5}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1;min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:8px 0;overflow-wrap:anywhere}
+.item{display:block;width:100%;text-align:start}.muted{color:var(--muted);font-size:.88rem}.late{color:var(--bad)}
+.pre{white-space:pre-wrap}.done{text-decoration:line-through;opacity:.6}
+nav{position:fixed;bottom:0;inset-inline:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;padding:14px}nav button[aria-current]{color:var(--brand);font-weight:700}
+#msg{position:fixed;top:10px;inset-inline:16px;max-width:690px;margin:auto;z-index:9}
+input[type=checkbox]{width:22px;height:22px}
+</style>
+</head>
+<body>
+<div id="msg" role="status"></div>
+<main id="app"></main>
+<nav id="nav" hidden></nav>
+<script>
+"use strict";
+const URL_="https://qzkyulqeyczoettpoxvz.supabase.co", KEY="sb_publishable_FBkybgYuwvx9cQ6QzB1HgQ_CSEQ3zoJ";
+const $=id=>document.getElementById(id);
+function h(tag,props={},...kids){const e=document.createElement(tag);
+  for(const[k,v]of Object.entries(props)){if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else if(v!==null&&v!==undefined&&v!==false){if(k in e&&k!=="list")e[k]=v;else e.setAttribute(k,v)}}
+  e.append(...kids.flat().filter(x=>x!==null&&x!==undefined&&x!==false));return e}
+let timer;function say(t,bad){const m=$("msg");m.replaceChildren(h("div",{className:"card"+(bad?" late":"")},t));clearTimeout(timer);timer=setTimeout(()=>m.replaceChildren(),5000)}
+const store={get(){try{return JSON.parse(localStorage.getItem("maarif.s"))}catch{return null}},set(v){try{v?localStorage.setItem("maarif.s",JSON.stringify(v)):localStorage.removeItem("maarif.s")}catch{}}};
+let session=store.get();
+
+async function call(path,{method="GET",body,headers={}}={},token){
+  let r;try{r=await fetch(URL_+path,{method,headers:{apikey:KEY,"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{}),...headers},body:body?JSON.stringify(body):undefined})}
+  catch{throw new Error("تعذر الاتصال. تحقق من الإنترنت، أو أن مشروع Supabase غير متوقف.")}
+  const text=await r.text();let d=null;try{d=text?JSON.parse(text):null}catch{}
+  if(!r.ok){const e=new Error(d?.msg||d?.error_description||d?.message||("خطأ "+r.status));e.status=r.status;e.code=d?.error_code;throw e}
+  return d}
+function keep(d){session={access:d.access_token,refresh:d.refresh_token,exp:Date.now()+(d.expires_in-60)*1000,email:d.user?.email};store.set(session)}
+let refreshing;
+async function token(){
+  if(!session)throw new Error("سجل الدخول");
+  if(Date.now()<session.exp)return session.access;
+  refreshing??=call("/auth/v1/token?grant_type=refresh_token",{method:"POST",body:{refresh_token:session.refresh}}).then(keep)
+    .catch(e=>{if(e.status>=400&&e.status<500){signOut()}throw e}).finally(()=>refreshing=null);
+  await refreshing;return session.access}
+const db=async(path,opt)=>call("/rest/v1/"+path,opt,await token());
+async function all(path){let out=[],n=0;for(;;){const p=await db(path+(path.includes("?")?"&":"?")+`limit=1000&offset=${n}`);out=out.concat(p);if(p.length<1000)return out;n+=1000}}
+const insert=(t,b)=>db(t,{method:"POST",body:b,headers:{Prefer:"return=representation"}}).then(r=>r[0]);
+const update=(t,id,b)=>db(`${t}?id=eq.${id}`,{method:"PATCH",body:b});
+const remove=(t,id)=>db(`${t}?id=eq.${id}`,{method:"DELETE"});
+function signOut(){session=null;store.set(null);location.hash="";render()}
+
+/* run an action once, show errors */
+async function run(btn,fn){if(btn)btn.disabled=true;try{await fn()}catch(e){say(e.message,true)}finally{if(btn)btn.disabled=false}}
+const form=(onSubmit,...kids)=>h("form",{onsubmit:ev=>{ev.preventDefault();run(ev.submitter,()=>onSubmit(ev.target))}},...kids);
+const field=(label,name,props={})=>h("label",{},label,h(props.rows?"textarea":"input",{name,...props}));
+const lines=s=>s.split(/[\n،,]+/).map(x=>x.trim()).filter(Boolean);
+const fmt=d=>new Date(d).toLocaleString("ar-DZ",{dateStyle:"medium",timeStyle:"short"});
+const local=d=>d?new Date(new Date(d)-new Date(d).getTimezoneOffset()*6e4).toISOString().slice(0,16):"";
+const norm=s=>(s||"").toLowerCase().replace(/[ً-ْـ]/g,"").replace(/[أإآ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه");
+
+function authView(){
+  let signup=false;const title=h("h1",{},"Maarif · مَعارِف"),submit=h("button",{className:"primary",type:"submit"},"دخول");
+  const toggle=h("button",{type:"button",onclick:()=>{signup=!signup;submit.textContent=signup?"إنشاء الحساب":"دخول";toggle.textContent=signup?"لدي حساب":"إنشاء حساب جديد"}},"إنشاء حساب جديد");
+  return [title,h("p",{className:"muted"},"كل معارفك ومتابعاتك في مكان واحد."),
+    form(async f=>{const body={email:f.email.value.trim(),password:f.password.value};
+      const d=await call(signup?"/auth/v1/signup":"/auth/v1/token?grant_type=password",{method:"POST",body});
+      if(d.access_token){keep(d);render()}else say("أرسلنا رسالة تأكيد إلى بريدك. اضغط الرابط فيها ثم ارجع وسجل الدخول.")},
+      field("البريد الإلكتروني","email",{type:"email",required:true,autocomplete:"email",dir:"ltr"}),
+      field("كلمة المرور","password",{type:"password",required:true,minLength:8,autocomplete:"current-password",dir:"ltr"}),
+      h("div",{className:"row"},submit,toggle))]}
+
+async function listView(){
+  const records=await all("records?select=*&order=name.asc,id.asc");
+  const out=h("div"),q=h("input",{type:"search",placeholder:"ابحث بالاسم أو البريد أو الهاتف أو الملاحظات","aria-label":"بحث"});
+  let kind="all",noteHits=new Set(),seq=0,wait;
+  function draw(){const s=norm(q.value.trim());
+    const rows=records.filter(r=>(kind==="all"||r.kind===kind)&&(!s||noteHits.has(r.id)||norm([r.name,r.job_title,...r.emails,...r.phones].join(" ")).includes(s)));
+    out.replaceChildren(...(rows.length?rows.map(r=>h("button",{className:"card item",onclick:()=>location.hash="#/r/"+r.id},h("strong",{},r.name),
+      h("div",{className:"muted"},[r.kind==="company"?"شركة":r.job_title,r.phones[0],r.emails[0]].filter(Boolean).join(" · ")))):
+      [h("p",{className:"muted"},records.length?"لا توجد نتائج.":"لا توجد جهات اتصال بعد. أضف أول شخص.")]))}
+  q.addEventListener("input",()=>{noteHits=new Set();draw();clearTimeout(wait);const mine=++seq,s=q.value.trim().replace(/[*%_\\]/g,"");
+    if(s.length<2)return;wait=setTimeout(()=>run(null,async()=>{const n=await db(`notes?select=record_id&body=ilike.${encodeURIComponent("*"+s+"*")}&limit=1000`);
+      if(mine===seq){noteHits=new Set(n.map(x=>x.record_id));draw()}}),300)});
+  const sel=h("select",{"aria-label":"النوع",onchange:e=>{kind=e.target.value;draw()}},h("option",{value:"all"},"الكل"),h("option",{value:"person"},"أشخاص"),h("option",{value:"company"},"شركات"));
+  draw();
+  return [h("div",{className:"row"},h("h1",{className:"grow"},"جهات الاتصال"),h("button",{className:"primary",onclick:()=>location.hash="#/new"},"+ إضافة")),q,h("div",{style:"margin-top:8px"},sel),out]}
+
+async function editView(id){
+  const companies=await all("records?select=id,name&kind=eq.company&order=name.asc,id.asc");
+  const r=id?(await db(`records?select=*&id=eq.${id}`))[0]:{kind:"person",emails:[],phones:[],urls:[],addresses:[]};
+  if(!r)return [h("p",{},"السجل غير موجود.")];
+  const kind=h("select",{name:"kind"},h("option",{value:"person"},"شخص"),h("option",{value:"company"},"شركة"));kind.value=r.kind;
+  const comp=h("select",{name:"company_id"},h("option",{value:""},"بدون"),companies.filter(c=>c.id!==id).map(c=>h("option",{value:c.id},c.name)));comp.value=r.company_id||"";
+  const compLabel=h("label",{},"الشركة",comp),sync=()=>compLabel.hidden=kind.value==="company";kind.addEventListener("change",sync);sync();
+  return [h("h1",{},id?"تعديل":"جهة اتصال جديدة"),form(async f=>{
+    const v=n=>f.elements[n].value.trim();
+    if(!v("name"))throw new Error("الاسم مطلوب");
+    const body={kind:v("kind"),name:v("name"),job_title:v("job_title")||null,company_id:v("kind")==="person"&&v("company_id")||null,
+      phones:lines(v("phones")),emails:lines(v("emails")),urls:v("urls").split(/\s+/).filter(Boolean),addresses:v("addresses")?[v("addresses")]:[],birthday:v("birthday")||null,description:v("description")||null};
+    const saved=id?(await update("records",id,body),{id}):await insert("records",body);location.hash="#/r/"+saved.id},
+    h("label",{},"النوع",kind),field("الاسم","name",{required:true,value:r.name||""}),compLabel,
+    field("المنصب أو المجال","job_title",{value:r.job_title||""}),
+    field("الهاتف (أكثر من رقم: افصل بفاصلة)","phones",{value:r.phones.join(", "),inputMode:"tel",dir:"auto"}),
+    field("البريد (أكثر من عنوان: افصل بفاصلة)","emails",{value:r.emails.join(", "),dir:"auto"}),
+    field("روابط","urls",{value:r.urls.join(" "),dir:"auto"}),field("العنوان","addresses",{value:r.addresses.join("، ")}),
+    field("تاريخ الميلاد","birthday",{type:"date",value:r.birthday||""}),field("وصف","description",{rows:3,value:r.description||""}),
+    h("div",{className:"row"},h("button",{className:"primary",type:"submit"},"حفظ"),h("button",{type:"button",onclick:()=>history.back()},"إلغاء")))]}
+
+function taskCard(t,reload,showRecord){
+  const late=!t.done_at&&t.due_at&&new Date(t.due_at)<new Date();
+  const box=h("input",{type:"checkbox",checked:!!t.done_at,"aria-label":"منجزة: "+t.title,onchange:()=>run(box,async()=>{await update("tasks",t.id,{done_at:box.checked?new Date().toISOString():null});await reload()})});
+  return h("div",{className:"card row"},box,h("div",{className:"grow"},h("div",{className:t.done_at?"done":""},t.title),
+    t.due_at&&h("div",{className:"muted"+(late?" late":"")},fmt(t.due_at)),
+    showRecord&&t.records&&h("a",{className:"muted",href:"#/r/"+t.record_id},t.records.name)),
+    h("button",{className:"danger","aria-label":"حذف المهمة",onclick:e=>confirm("حذف المهمة؟")&&run(e.target,async()=>{await remove("tasks",t.id);await reload()})},"حذف"))}
+const taskForm=(recordId,reload)=>form(async f=>{const title=f.elements.title.value.trim();if(!title)throw new Error("اكتب عنوان المهمة");
+  const due=f.elements.due.value;await insert("tasks",{record_id:recordId,title,due_at:due?new Date(due).toISOString():null});await reload()},
+  field("مهمة جديدة","title",{required:true,placeholder:"مثلا: الاتصال به"}),field("الموعد","due",{type:"datetime-local"}),h("button",{type:"submit"},"إضافة المهمة"));
+
+async function recordView(id){
+  const [r]=await db(`records?select=*&id=eq.${id}`);if(!r)return [h("p",{},"السجل غير موجود.")];
+  const [notes,tasks,people,company]=await Promise.all([db(`notes?select=*&record_id=eq.${id}&order=created_at.desc`),
+    db(`tasks?select=*&record_id=eq.${id}&order=done_at.asc.nullsfirst,due_at.asc.nullslast`),
+    db(`records?select=id,name&company_id=eq.${id}&order=name.asc`),r.company_id?db(`records?select=id,name&id=eq.${r.company_id}`):[]]);
+  const reload=()=>render(true);
+  const link=(href,text)=>h("div",{},h("a",{href,dir:"ltr"},text));
+  const web=u=>/^https?:\/\//i.test(u)?u:"https://"+u;
+  return [h("div",{className:"row"},h("h1",{className:"grow"},r.name),h("button",{onclick:()=>location.hash="#/edit/"+id},"تعديل")),
+    h("div",{className:"card"},r.job_title&&h("div",{},r.job_title),company[0]&&h("div",{},"الشركة: ",h("a",{href:"#/r/"+company[0].id},company[0].name)),
+      r.phones.map(p=>link("tel:"+p.replace(/\s/g,""),p)),r.emails.map(m=>link("mailto:"+encodeURIComponent(m).replace("%40","@"),m)),
+      r.urls.map(u=>h("div",{},h("a",{href:web(u),target:"_blank",rel:"noopener noreferrer",dir:"ltr"},u))),
+      r.addresses.map(a=>h("div",{},a)),r.birthday&&h("div",{},"الميلاد: "+r.birthday),r.description&&h("div",{className:"pre"},r.description)),
+    people.length?[h("h2",{},"الأشخاص"),people.map(p=>h("div",{className:"card"},h("a",{href:"#/r/"+p.id},p.name)))]:null,
+    h("h2",{},"المهام"),tasks.map(t=>taskCard(t,reload)),taskForm(id,reload),
+    h("h2",{},"الملاحظات"),form(async f=>{const body=f.elements.body.value.trim();if(!body)throw new Error("الملاحظة فارغة");await insert("notes",{record_id:id,body});await reload()},
+      field("ملاحظة جديدة","body",{rows:3,required:true}),h("button",{type:"submit"},"إضافة الملاحظة")),
+    notes.map(n=>h("div",{className:"card"},h("div",{className:"pre"},n.body),h("div",{className:"row"},h("span",{className:"muted grow"},fmt(n.created_at)),
+      h("button",{className:"danger",onclick:e=>confirm("حذف الملاحظة؟")&&run(e.target,async()=>{await remove("notes",n.id);await reload()})},"حذف")))),
+    h("h2",{}," "),h("button",{className:"danger",onclick:e=>confirm(`حذف "${r.name}" مع ملاحظاته ومهامه نهائيا؟`)&&run(e.target,async()=>{await remove("records",id);location.hash="#/"})},"حذف جهة الاتصال")]}
+
+async function tasksView(){
+  const tasks=await all("tasks?select=*,records(name)&order=due_at.asc.nullslast,id.asc");
+  const reload=()=>render(true),start=new Date();start.setHours(0,0,0,0);const end=new Date(start);end.setDate(end.getDate()+1);
+  const now=new Date(),open=tasks.filter(t=>!t.done_at),due=t=>t.due_at&&new Date(t.due_at);
+  const groups=[["متأخرة",open.filter(t=>due(t)&&due(t)<now)],["اليوم",open.filter(t=>due(t)>=now&&due(t)<end)],
+    ["قادمة",open.filter(t=>!due(t)||due(t)>=end)],["منجزة",tasks.filter(t=>t.done_at)]];
+  return [h("h1",{},"المهام"),taskForm(null,reload),groups.filter(g=>g[1].length).map(([n,l])=>[h("h2",{},`${n} (${l.length})`),l.map(t=>taskCard(t,reload,true))]),
+    !tasks.length&&h("p",{className:"muted"},"لا توجد مهام بعد.")]}
+
+function accountView(){return [h("h1",{},"حسابي"),h("p",{dir:"ltr"},session.email||""),h("button",{onclick:e=>run(e.target,async()=>{try{await call("/auth/v1/logout?scope=local",{method:"POST"},await token())}finally{signOut()}})},"تسجيل الخروج")]}
+
+let version=0;
+async function render(keepScroll){
+  const mine=++version,app=$("app"),nav=$("nav"),y=scrollY;
+  if(!session){nav.hidden=true;app.replaceChildren(...authView());return}
+  const [,page,id]=location.hash.split("/");
+  const tab=(label,hash,on)=>h("button",{"aria-current":on?"page":null,onclick:()=>location.hash=hash},label);
+  nav.hidden=false;nav.replaceChildren(tab("الأشخاص","#/",!["tasks","me"].includes(page)),tab("المهام","#/tasks",page==="tasks"),tab("حسابي","#/me",page==="me"));
+  if(!keepScroll)app.replaceChildren(h("p",{className:"muted"},"جار التحميل…"));
+  try{
+    const uuid=/^[0-9a-f-]{36}$/i.test(id||"")?id:null;
+    const view=page==="tasks"?await tasksView():page==="me"?accountView():page==="new"?await editView():page==="edit"&&uuid?await editView(uuid):page==="r"&&uuid?await recordView(uuid):await listView();
+    if(mine!==version||!session)return;
+    app.replaceChildren(...view.flat(3).filter(Boolean));scrollTo(0,keepScroll?y:0);
+  }catch(e){if(mine!==version||!session)return;app.replaceChildren(h("p",{className:"late"},e.message),h("button",{onclick:()=>render()},"إعادة المحاولة"))}
+}
+addEventListener("hashchange",()=>render());
+/* email-confirmation redirect carries tokens in the hash: drop them, the user signs in normally */
+if(location.hash.includes("access_token="))history.replaceState(null,"",location.pathname);
+render();
+</script>
+</body>
+</html>
