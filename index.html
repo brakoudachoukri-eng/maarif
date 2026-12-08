@@ -4,8 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0f6b5c">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://qzkyulqeyczoettpoxvz.supabase.co; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://qzkyulqeyczoettpoxvz.supabase.co; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Maarif · مَعارِف</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
 :root{--bg:#f5f4f0;--card:#fff;--ink:#1c2321;--muted:#6b7471;--line:#e2e0da;--brand:#0f6b5c;--on:#fff;--bad:#b3362c}
 @media(prefers-color-scheme:dark){:root{--bg:#121615;--card:#1b2120;--ink:#e8ecea;--muted:#9aa5a1;--line:#2d3533;--brand:#3fb59e;--on:#08201b;--bad:#ff8a7d}}
@@ -25,6 +28,7 @@ nav{position:fixed;bottom:0;inset-inline:0;display:flex;background:var(--card);b
 nav button{flex:1;border:0;border-radius:0;padding:14px}nav button[aria-current]{color:var(--brand);font-weight:700}
 #msg{position:fixed;top:10px;inset-inline:16px;max-width:690px;margin:auto;z-index:9}
 input[type=checkbox]{width:22px;height:22px}
+.logo{width:72px;height:72px;border-radius:18px}.mic{margin:-4px 0 8px;font-size:.9rem}.mic.on{border-color:var(--bad);color:var(--bad)}
 </style>
 </head>
 <body>
@@ -66,22 +70,75 @@ function signOut(){session=null;store.set(null);location.hash="";render()}
 /* run an action once, show errors */
 async function run(btn,fn){if(btn)btn.disabled=true;try{await fn()}catch(e){say(e.message,true)}finally{if(btn)btn.disabled=false}}
 const form=(onSubmit,...kids)=>h("form",{onsubmit:ev=>{ev.preventDefault();run(ev.submitter,()=>onSubmit(ev.target))}},...kids);
-const field=(label,name,props={})=>h("label",{},label,h(props.rows?"textarea":"input",{name,...props}));
+function field(label,name,{voice,...props}={}){const el=h(props.rows?"textarea":"input",{name,...props}),l=h("label",{},label,el);return voice?h("div",{},l,mic(el)):l}
+const pref={get:k=>{try{return localStorage.getItem("maarif."+k)}catch{return null}},set:(k,v)=>{try{localStorage.setItem("maarif."+k,v)}catch{}}};
+const lang=()=>pref.get("lang")||"ar-DZ";
+let rec=null;
+/* voice typing: the text appears in the box while you speak */
+function mic(el){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;
+  const b=h("button",{type:"button",className:"mic"},"🎤 تكلم");
+  b.addEventListener("click",()=>{if(rec){const same=rec.button===b;rec.stop();if(same)return}
+    const r=new SR(),base=el.value?el.value.replace(/\s*$/," "):"";r.button=b;r.lang=lang();r.interimResults=true;r.continuous=true;
+    r.onresult=ev=>{el.value=base+Array.from(ev.results,x=>x[0].transcript).join("");el.dispatchEvent(new Event("input"))};
+    r.onerror=ev=>{if(ev.error!=="aborted")say(ev.error==="not-allowed"?"اسمح للمتصفح باستعمال الميكروفون.":"تعذر التعرف على الصوت ("+ev.error+")",true)};
+    r.onend=()=>{b.textContent="🎤 تكلم";b.classList.remove("on");if(rec===r)rec=null};
+    try{r.start();rec=r;b.textContent="⏹ إيقاف";b.classList.add("on")}catch{say("تعذر تشغيل الميكروفون",true)}});
+  return b}
+function speak(text){if(!window.speechSynthesis)return say("هاتفك لا يدعم القراءة الصوتية",true);speechSynthesis.cancel();if(!text.trim())return say("لا يوجد نص",true);
+  const u=new SpeechSynthesisUtterance(text);u.lang=lang();speechSynthesis.speak(u)}
+
+const CHANNELS={whatsapp:"WhatsApp",sms:"SMS",email:"البريد",telegram:"Telegram",viber:"Viber",messenger:"Messenger"};
+/* local Algerian numbers (0XXXXXXXXX) become +213 */
+function intl(p){let n=p.replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[^\d+]/g,"");if(n.startsWith("00"))n="+"+n.slice(2);else if(/^0\d{8,9}$/.test(n))n="+213"+n.slice(1);else if(n&&!n.startsWith("+"))n="+"+n;return n}
+const fbName=urls=>{for(const u of urls||[]){const m=u.match(/(?:facebook\.com|fb\.com|m\.me|messenger\.com\/t)\/(?:profile\.php\?id=)?([A-Za-z0-9.]+)/i);if(m&&m[1]!=="profile.php")return m[1]}return null};
+function sendLink(ch,r,text){const t=encodeURIComponent(text),phone=intl(r.phones?.[0]||"");
+  if(ch==="email"){if(!r.emails?.[0])throw new Error("أضف بريدا لجهة الاتصال أولا");return "mailto:"+encodeURIComponent(r.emails[0]).replace("%40","@")+"?body="+t}
+  if(ch==="messenger"){const u=fbName(r.urls);if(!u)throw new Error("أضف رابط فيسبوك في خانة الروابط أولا");return "https://m.me/"+u}
+  if(!phone)throw new Error("أضف رقم هاتف لجهة الاتصال أولا");
+  if(ch==="whatsapp")return "https://wa.me/"+phone.slice(1)+"?text="+t;
+  if(ch==="telegram")return "https://t.me/"+phone+"?text="+t;
+  if(ch==="viber")return "viber://chat?number="+encodeURIComponent(phone);
+  return "sms:"+phone+"?body="+t}
+function send(ch,r,text){if(!text.trim())return say("اكتب الرسالة أولا",true);
+  let href;try{href=sendLink(ch,r,text)}catch(e){return say(e.message,true)}
+  navigator.clipboard?.writeText(text).catch(()=>{});
+  if(ch==="viber"||ch==="messenger")say("نسخت الرسالة: الصقها في المحادثة ثم أرسلها.");
+  h("a",{href,target:href.startsWith("http")?"_blank":"_self",rel:"noopener noreferrer"}).click()}
+const fill=(body,r)=>body.replaceAll("{الاسم}",r.name);
+function calendarLink(t){const z=d=>d.toISOString().replace(/[-:]|\.\d{3}/g,""),a=new Date(t.due_at),b=new Date(+a+18e5);
+  return "https://calendar.google.com/calendar/render?action=TEMPLATE&text="+encodeURIComponent(t.title)+"&dates="+z(a)+"/"+z(b)+(t.description?"&details="+encodeURIComponent(t.description):"")}
+function composer(r,templates,reload){
+  const box=h("textarea",{rows:4,"aria-label":"نص الرسالة",placeholder:"اكتب رسالتك أو أمليها بصوتك",dir:"auto"});
+  const pick=templates.length?h("select",{"aria-label":"قالب",onchange:()=>{const t=templates.find(x=>x.id===pick.value);if(t)box.value=fill(t.body,r)}},h("option",{value:""},"اختر قالبا جاهزا"),templates.map(t=>h("option",{value:t.id},t.title))):null;
+  const ch=h("select",{"aria-label":"وسيلة الرسالة المبرمجة"},Object.entries(CHANNELS).map(([v,n])=>h("option",{value:v},n))),when=h("input",{type:"datetime-local","aria-label":"موعد الرسالة"});
+  return h("div",{className:"card"},pick,box,mic(box),
+    h("div",{className:"row"},h("button",{type:"button",onclick:()=>speak(box.value)},"🔊 اقرأ")),
+    h("p",{className:"muted"},"إرسال الآن عبر:"),h("div",{className:"row"},Object.entries(CHANNELS).map(([v,n])=>h("button",{type:"button",className:"send",onclick:()=>send(v,r,box.value)},n))),
+    h("p",{className:"muted"},"أو برمجها: ستظهر في المهام، وترسلها بضغطة عند موعدها."),when,ch,
+    h("button",{type:"button",className:"primary",onclick:e=>run(e.target,async()=>{const text=box.value.trim();if(!text)throw new Error("اكتب الرسالة أولا");if(!when.value)throw new Error("حدد الموعد");
+      await insert("tasks",{record_id:r.id,title:"رسالة إلى "+r.name,description:text,channel:ch.value,due_at:new Date(when.value).toISOString()});say("تمت البرمجة. أضفها إلى التقويم ليصلك تنبيه.");await reload()})},"⏰ برمجة الرسالة"))}
 const lines=s=>s.split(/[\n،,]+/).map(x=>x.trim()).filter(Boolean);
 const fmt=d=>new Date(d).toLocaleString("ar-DZ",{dateStyle:"medium",timeStyle:"short"});
 const local=d=>d?new Date(new Date(d)-new Date(d).getTimezoneOffset()*6e4).toISOString().slice(0,16):"";
 const norm=s=>(s||"").toLowerCase().replace(/[ً-ْـ]/g,"").replace(/[أإآ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه");
 
 function authView(){
-  let signup=false;const title=h("h1",{},"Maarif · مَعارِف"),submit=h("button",{className:"primary",type:"submit"},"دخول");
+  let signup=false;const title=h("div",{},h("img",{className:"logo",src:"icon-192.png",alt:""}),h("h1",{},"Maarif · مَعارِف")),submit=h("button",{className:"primary",type:"submit"},"دخول");
+  const pw=field("كلمة المرور","password",{type:"password",required:true,minLength:8,autocomplete:"current-password",dir:"ltr"});
+  const show=h("button",{type:"button",className:"mic",onclick:()=>{const i=pw.querySelector("input");i.type=i.type==="password"?"text":"password";show.textContent=i.type==="password"?"👁 إظهار كلمة المرور":"🙈 إخفاء كلمة المرور"}},"👁 إظهار كلمة المرور");
+  const email=field("البريد الإلكتروني","email",{type:"email",required:true,autocomplete:"email",dir:"ltr"});
+  const forgot=h("button",{type:"button",className:"mic",onclick:e=>run(e.target,async()=>{const v=email.querySelector("input").value.trim();if(!v)throw new Error("اكتب بريدك أولا");
+    await call("/auth/v1/recover?redirect_to="+encodeURIComponent(location.origin+location.pathname),{method:"POST",body:{email:v}});say("إن كان الحساب موجودا فستصلك رسالة لإعادة التعيين.")})},"نسيت كلمة المرور؟");
   const toggle=h("button",{type:"button",onclick:()=>{signup=!signup;submit.textContent=signup?"إنشاء الحساب":"دخول";toggle.textContent=signup?"لدي حساب":"إنشاء حساب جديد"}},"إنشاء حساب جديد");
   return [title,h("p",{className:"muted"},"كل معارفك ومتابعاتك في مكان واحد."),
     form(async f=>{const body={email:f.email.value.trim(),password:f.password.value};
       const d=await call(signup?"/auth/v1/signup":"/auth/v1/token?grant_type=password",{method:"POST",body});
       if(d.access_token){keep(d);render()}else say("أرسلنا رسالة تأكيد إلى بريدك. اضغط الرابط فيها ثم ارجع وسجل الدخول.")},
-      field("البريد الإلكتروني","email",{type:"email",required:true,autocomplete:"email",dir:"ltr"}),
-      field("كلمة المرور","password",{type:"password",required:true,minLength:8,autocomplete:"current-password",dir:"ltr"}),
-      h("div",{className:"row"},submit,toggle))]}
+      email,pw,show,
+      h("div",{className:"row"},submit,toggle)),forgot]}
+let recovering=false;
+function newPasswordView(){return [h("h1",{},"كلمة مرور جديدة"),form(async f=>{await call("/auth/v1/user",{method:"PUT",body:{password:f.elements.password.value}},await token());recovering=false;say("تم تغيير كلمة المرور");render()},
+  field("كلمة المرور الجديدة","password",{type:"password",required:true,minLength:8,autocomplete:"new-password",dir:"ltr"}),h("button",{className:"primary",type:"submit"},"حفظ"))]}
 
 async function listView(){
   const records=await all("records?select=*&order=name.asc,id.asc");
@@ -97,7 +154,13 @@ async function listView(){
       if(mine===seq){noteHits=new Set(n.map(x=>x.record_id));draw()}}),300)});
   const sel=h("select",{"aria-label":"النوع",onchange:e=>{kind=e.target.value;draw()}},h("option",{value:"all"},"الكل"),h("option",{value:"person"},"أشخاص"),h("option",{value:"company"},"شركات"));
   draw();
-  return [h("div",{className:"row"},h("h1",{className:"grow"},"جهات الاتصال"),h("button",{className:"primary",onclick:()=>location.hash="#/new"},"+ إضافة")),q,h("div",{style:"margin-top:8px"},sel),out]}
+  const canPick="contacts" in navigator&&"ContactsManager" in window;
+  const importBtn=canPick&&h("button",{onclick:e=>run(e.target,async()=>{const picked=await navigator.contacts.select(["name","tel","email"],{multiple:true});
+    const seen=new Set(records.flatMap(r=>r.phones.map(intl))),rows=[];
+    for(const c of picked){const phones=[...new Set((c.tel||[]).map(x=>x.trim()).filter(Boolean))],name=(c.name?.[0]||phones[0]||"").trim();
+      if(!name||phones.some(p=>seen.has(intl(p))))continue;phones.forEach(p=>seen.add(intl(p)));rows.push({kind:"person",name,phones,emails:(c.email||[]).filter(Boolean)})}
+    if(rows.length)await db("records",{method:"POST",body:rows});say(`أضيف ${rows.length}، وتخطيت ${picked.length-rows.length}.`);await render()})},"📇 من هاتفي");
+  return [h("div",{className:"row"},h("h1",{className:"grow"},"جهات الاتصال"),importBtn,h("button",{className:"primary",onclick:()=>location.hash="#/new"},"+ إضافة")),q,mic(q),h("div",{style:"margin-top:8px"},sel),out]}
 
 async function editView(id){
   const companies=await all("records?select=id,name&kind=eq.company&order=name.asc,id.asc");
@@ -112,30 +175,33 @@ async function editView(id){
     const body={kind:v("kind"),name:v("name"),job_title:v("job_title")||null,company_id:v("kind")==="person"&&v("company_id")||null,
       phones:lines(v("phones")),emails:lines(v("emails")),urls:v("urls").split(/\s+/).filter(Boolean),addresses:v("addresses")?[v("addresses")]:[],birthday:v("birthday")||null,description:v("description")||null};
     const saved=id?(await update("records",id,body),{id}):await insert("records",body);location.hash="#/r/"+saved.id},
-    h("label",{},"النوع",kind),field("الاسم","name",{required:true,value:r.name||""}),compLabel,
+    h("label",{},"النوع",kind),field("الاسم","name",{voice:true,required:true,value:r.name||""}),compLabel,
     field("المنصب أو المجال","job_title",{value:r.job_title||""}),
     field("الهاتف (أكثر من رقم: افصل بفاصلة)","phones",{value:r.phones.join(", "),inputMode:"tel",dir:"auto"}),
     field("البريد (أكثر من عنوان: افصل بفاصلة)","emails",{value:r.emails.join(", "),dir:"auto"}),
     field("روابط","urls",{value:r.urls.join(" "),dir:"auto"}),field("العنوان","addresses",{value:r.addresses.join("، ")}),
-    field("تاريخ الميلاد","birthday",{type:"date",value:r.birthday||""}),field("وصف","description",{rows:3,value:r.description||""}),
+    field("تاريخ الميلاد","birthday",{type:"date",value:r.birthday||""}),field("وصف","description",{voice:true,rows:3,value:r.description||""}),
     h("div",{className:"row"},h("button",{className:"primary",type:"submit"},"حفظ"),h("button",{type:"button",onclick:()=>history.back()},"إلغاء")))]}
 
-function taskCard(t,reload,showRecord){
+function taskCard(t,reload,showRecord,record=t.records){
   const late=!t.done_at&&t.due_at&&new Date(t.due_at)<new Date();
   const box=h("input",{type:"checkbox",checked:!!t.done_at,"aria-label":"منجزة: "+t.title,onchange:()=>run(box,async()=>{await update("tasks",t.id,{done_at:box.checked?new Date().toISOString():null});await reload()})});
   return h("div",{className:"card row"},box,h("div",{className:"grow"},h("div",{className:t.done_at?"done":""},t.title),
     t.due_at&&h("div",{className:"muted"+(late?" late":"")},fmt(t.due_at)),
-    showRecord&&t.records&&h("a",{className:"muted",href:"#/r/"+t.record_id},t.records.name)),
+    showRecord&&t.records&&h("a",{className:"muted",href:"#/r/"+t.record_id},t.records.name),
+    t.channel&&t.description&&h("div",{className:"muted pre"},t.description),
+    h("div",{className:"row"},t.channel&&record&&!t.done_at&&h("button",{className:"primary",onclick:()=>send(t.channel,record,t.description||"")},"أرسل عبر "+CHANNELS[t.channel]),
+      t.due_at&&!t.done_at&&h("a",{className:"muted",href:calendarLink(t),target:"_blank",rel:"noopener noreferrer"},"📅 أضف للتقويم"))),
     h("button",{className:"danger","aria-label":"حذف المهمة",onclick:e=>confirm("حذف المهمة؟")&&run(e.target,async()=>{await remove("tasks",t.id);await reload()})},"حذف"))}
 const taskForm=(recordId,reload)=>form(async f=>{const title=f.elements.title.value.trim();if(!title)throw new Error("اكتب عنوان المهمة");
   const due=f.elements.due.value;await insert("tasks",{record_id:recordId,title,due_at:due?new Date(due).toISOString():null});await reload()},
-  field("مهمة جديدة","title",{required:true,placeholder:"مثلا: الاتصال به"}),field("الموعد","due",{type:"datetime-local"}),h("button",{type:"submit"},"إضافة المهمة"));
+  field("مهمة جديدة","title",{voice:true,required:true,placeholder:"مثلا: الاتصال به"}),field("الموعد","due",{type:"datetime-local"}),h("button",{type:"submit"},"إضافة المهمة"));
 
 async function recordView(id){
   const [r]=await db(`records?select=*&id=eq.${id}`);if(!r)return [h("p",{},"السجل غير موجود.")];
-  const [notes,tasks,people,company]=await Promise.all([db(`notes?select=*&record_id=eq.${id}&order=created_at.desc`),
+  const [notes,tasks,people,company,templates]=await Promise.all([db(`notes?select=*&record_id=eq.${id}&order=created_at.desc`),
     db(`tasks?select=*&record_id=eq.${id}&order=done_at.asc.nullsfirst,due_at.asc.nullslast`),
-    db(`records?select=id,name&company_id=eq.${id}&order=name.asc`),r.company_id?db(`records?select=id,name&id=eq.${r.company_id}`):[]]);
+    db(`records?select=id,name&company_id=eq.${id}&order=name.asc`),r.company_id?db(`records?select=id,name&id=eq.${r.company_id}`):[],db("templates?select=*&order=title.asc")]);
   const reload=()=>render(true);
   const link=(href,text)=>h("div",{},h("a",{href,dir:"ltr"},text));
   const web=u=>/^https?:\/\//i.test(u)?u:"https://"+u;
@@ -145,15 +211,16 @@ async function recordView(id){
       r.urls.map(u=>h("div",{},h("a",{href:web(u),target:"_blank",rel:"noopener noreferrer",dir:"ltr"},u))),
       r.addresses.map(a=>h("div",{},a)),r.birthday&&h("div",{},"الميلاد: "+r.birthday),r.description&&h("div",{className:"pre"},r.description)),
     people.length?[h("h2",{},"الأشخاص"),people.map(p=>h("div",{className:"card"},h("a",{href:"#/r/"+p.id},p.name)))]:null,
-    h("h2",{},"المهام"),tasks.map(t=>taskCard(t,reload)),taskForm(id,reload),
+    h("h2",{},"رسالة"),composer(r,templates,reload),
+    h("h2",{},"المهام"),tasks.map(t=>taskCard(t,reload,false,r)),taskForm(id,reload),
     h("h2",{},"الملاحظات"),form(async f=>{const body=f.elements.body.value.trim();if(!body)throw new Error("الملاحظة فارغة");await insert("notes",{record_id:id,body});await reload()},
-      field("ملاحظة جديدة","body",{rows:3,required:true}),h("button",{type:"submit"},"إضافة الملاحظة")),
-    notes.map(n=>h("div",{className:"card"},h("div",{className:"pre"},n.body),h("div",{className:"row"},h("span",{className:"muted grow"},fmt(n.created_at)),
+      field("ملاحظة جديدة","body",{voice:true,rows:3,required:true}),h("button",{type:"submit"},"إضافة الملاحظة")),
+    notes.map(n=>h("div",{className:"card"},h("div",{className:"pre"},n.body),h("div",{className:"row"},h("span",{className:"muted grow"},fmt(n.created_at)),h("button",{"aria-label":"قراءة الملاحظة",onclick:()=>speak(n.body)},"🔊"),
       h("button",{className:"danger",onclick:e=>confirm("حذف الملاحظة؟")&&run(e.target,async()=>{await remove("notes",n.id);await reload()})},"حذف")))),
     h("h2",{}," "),h("button",{className:"danger",onclick:e=>confirm(`حذف "${r.name}" مع ملاحظاته ومهامه نهائيا؟`)&&run(e.target,async()=>{await remove("records",id);location.hash="#/"})},"حذف جهة الاتصال")]}
 
 async function tasksView(){
-  const tasks=await all("tasks?select=*,records(name)&order=due_at.asc.nullslast,id.asc");
+  const tasks=await all("tasks?select=*,records(name,phones,emails,urls)&order=due_at.asc.nullslast,id.asc");
   const reload=()=>render(true),start=new Date();start.setHours(0,0,0,0);const end=new Date(start);end.setDate(end.getDate()+1);
   const now=new Date(),open=tasks.filter(t=>!t.done_at),due=t=>t.due_at&&new Date(t.due_at);
   const groups=[["متأخرة",open.filter(t=>due(t)&&due(t)<now)],["اليوم",open.filter(t=>due(t)>=now&&due(t)<end)],
@@ -161,26 +228,43 @@ async function tasksView(){
   return [h("h1",{},"المهام"),taskForm(null,reload),groups.filter(g=>g[1].length).map(([n,l])=>[h("h2",{},`${n} (${l.length})`),l.map(t=>taskCard(t,reload,true))]),
     !tasks.length&&h("p",{className:"muted"},"لا توجد مهام بعد.")]}
 
-function accountView(){return [h("h1",{},"حسابي"),h("p",{dir:"ltr"},session.email||""),h("button",{onclick:e=>run(e.target,async()=>{try{await call("/auth/v1/logout?scope=local",{method:"POST"},await token())}finally{signOut()}})},"تسجيل الخروج")]}
+const csvCell=v=>{let x=String(v??"");if(/^[=+\-@\t\r]/.test(x))x="'"+x;return '"'+x.replace(/"/g,'""')+'"'};
+async function exportCsv(){const [rs,ns]=await Promise.all([all("records?select=*&order=name.asc,id.asc"),all("notes?select=*&order=created_at.asc,id.asc")]);
+  const rows=[["النوع","الاسم","المنصب","الهواتف","البريد","الروابط","العنوان","الميلاد","الوصف","الملاحظات"],...rs.map(r=>[r.kind==="company"?"شركة":"شخص",r.name,r.job_title,r.phones.join(" ; "),r.emails.join(" ; "),r.urls.join(" "),r.addresses.join(" ; "),r.birthday,r.description,ns.filter(n=>n.record_id===r.id).map(n=>n.body).join("\n")])];
+  const url=URL.createObjectURL(new Blob(["\ufeff"+rows.map(x=>x.map(csvCell).join(",")).join("\r\n")],{type:"text/csv"}));
+  h("a",{href:url,download:"maarif.csv"}).click();setTimeout(()=>URL.revokeObjectURL(url),1e4)}
+async function accountView(){
+  const templates=await db("templates?select=*&order=title.asc");const reload=()=>render(true);
+  const sel=h("select",{"aria-label":"لغة الصوت",onchange:()=>pref.set("lang",sel.value)},[["ar-DZ","العربية"],["fr-FR","Français"],["en-US","English"]].map(([v,n])=>h("option",{value:v},n)));sel.value=lang();
+  return [h("h1",{},"حسابي"),h("p",{dir:"ltr"},session.email||""),h("h2",{},"لغة الصوت"),sel,
+    h("h2",{},"قوالب الرسائل"),h("p",{className:"muted"},"اكتب {الاسم} ليوضع اسم الشخص تلقائيا."),
+    templates.map(t=>h("div",{className:"card"},h("strong",{},t.title),h("div",{className:"pre"},t.body),h("button",{className:"danger",onclick:e=>confirm("حذف القالب؟")&&run(e.target,async()=>{await remove("templates",t.id);await reload()})},"حذف"))),
+    form(async f=>{const title=f.elements.title.value.trim(),body=f.elements.body.value.trim();if(!title||!body)throw new Error("اكتب العنوان والنص");await insert("templates",{title,body});await reload()},
+      field("عنوان القالب","title",{required:true}),field("نص القالب","body",{voice:true,rows:3,required:true}),h("button",{type:"submit"},"إضافة القالب")),
+    h("h2",{},"نسخة احتياطية"),h("button",{onclick:e=>run(e.target,exportCsv)},"⬇️ تصدير جهات الاتصال CSV"),
+    h("h2",{}," "),h("button",{onclick:e=>run(e.target,async()=>{try{await call("/auth/v1/logout?scope=local",{method:"POST"},await token())}finally{signOut()}})},"تسجيل الخروج")]}
 
 let version=0;
 async function render(keepScroll){
-  const mine=++version,app=$("app"),nav=$("nav"),y=scrollY;
-  if(!session){nav.hidden=true;app.replaceChildren(...authView());return}
+  const mine=++version,app=$("app"),nav=$("nav"),y=scrollY;rec?.stop();window.speechSynthesis?.cancel();
+  if(!session){nav.hidden=true;app.replaceChildren(...authView().filter(Boolean));return}
+  if(recovering){nav.hidden=true;app.replaceChildren(...newPasswordView());return}
   const [,page,id]=location.hash.split("/");
   const tab=(label,hash,on)=>h("button",{"aria-current":on?"page":null,onclick:()=>location.hash=hash},label);
   nav.hidden=false;nav.replaceChildren(tab("الأشخاص","#/",!["tasks","me"].includes(page)),tab("المهام","#/tasks",page==="tasks"),tab("حسابي","#/me",page==="me"));
   if(!keepScroll)app.replaceChildren(h("p",{className:"muted"},"جار التحميل…"));
   try{
     const uuid=/^[0-9a-f-]{36}$/i.test(id||"")?id:null;
-    const view=page==="tasks"?await tasksView():page==="me"?accountView():page==="new"?await editView():page==="edit"&&uuid?await editView(uuid):page==="r"&&uuid?await recordView(uuid):await listView();
+    const view=page==="tasks"?await tasksView():page==="me"?await accountView():page==="new"?await editView():page==="edit"&&uuid?await editView(uuid):page==="r"&&uuid?await recordView(uuid):await listView();
     if(mine!==version||!session)return;
     app.replaceChildren(...view.flat(3).filter(Boolean));scrollTo(0,keepScroll?y:0);
   }catch(e){if(mine!==version||!session)return;app.replaceChildren(h("p",{className:"late"},e.message),h("button",{onclick:()=>render()},"إعادة المحاولة"))}
 }
 addEventListener("hashchange",()=>render());
 /* email-confirmation redirect carries tokens in the hash: drop them, the user signs in normally */
-if(location.hash.includes("access_token="))history.replaceState(null,"",location.pathname);
+if(location.hash.includes("access_token=")){const q=new URLSearchParams(location.hash.slice(1));
+  if(q.get("type")==="recovery"){keep({access_token:q.get("access_token"),refresh_token:q.get("refresh_token"),expires_in:Number(q.get("expires_in"))||3600});recovering=true}
+  history.replaceState(null,"",location.pathname)}
 render();
 </script>
 </body>
